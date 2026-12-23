@@ -1,53 +1,40 @@
-# RaBitQ 一位向量量化与图像近邻检索
+# RaBitQ 重排中的分支限界与访问次序
 
-**先打开 Report.pdf，再双击 RaBitQ-Demo.exe。** 演示适用于 Windows x64，无需网络或另装 Python。完整压缩包保留了原论文、算法、数据、实验原始记录和报告生成脚本。
+这是独立的课程探索实验，未修改原有应用及报告。脚本和讲解由 AI 辅助编写，分支限界、堆、部分距离提前终止都是已有算法技巧。请如实记录小组自己的推导、改动和复核。
 
-## 90 秒演示
+## 问题与约束
 
-1. 保持默认查询 203、4 簇、固定候选数 50。第一行给出全库精确结果。下面两行按编号与第一行匹配，5 个命中变为 10 个。换成候选数 10，观察重排只能改变顺序。
-2. 恢复 50 条，把探测簇数降至 1。真实近邻只有 3 个落在扫描范围内。增加候选数也无法挽回其余 7 个。
-3. 恢复 4 簇，依次切换一次筛选和分块筛选，再改变误差系数。观察原向量读取量。点击随机一张，检查单例结论能否推广。完整统计见报告第 4 至 6 页。
+给定已经探测到的一批候选，能否只算部分坐标就淘汰一些向量，并与同一候选集合上的完整平方距离排序得到完全相同的前十名？用原始编号升序打破距离平局。这里所有特征均为 0 至 16 的整数，单条距离最大为 16,384。部分和由 Python 整数计算，完整参照的 FP32 也能精确表示这些整数。对一般浮点嵌入，坐标重排可能改变舍入结果，严格比较需要额外数值误差控制。
 
-## 运行与复查
+## 方法与证明
 
-从本目录运行。实验使用 64 位 Python 3.12.10。推荐用独立虚拟环境。图形界面需要 Python 的 Tk 组件，命令行实验无需 Tk。若已装对应 NumPy，可以直接运行脚本。
+1. 在建库时按库数据各维方差从大到小生成坐标次序，不使用查询集标签。高方差坐标有机会较早贡献较大的平方差，这只是一种启发式。
+2. 维护大小为 k 的最大堆，以平方距离和编号为键。堆未满时完整求值。堆满后，令 T 为当前堆中最远距离。
+3. 逐维累加候选的平方差。部分和严格大于 T 时跳过剩余坐标。相等时继续，避免错过同距但编号更小的向量。
+4. 完整求值的候选若优于堆顶就替换堆顶。结束时按键升序输出。
 
-~~~powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe demo.py
-.\.venv\Scripts\python.exe benchmark.py --out my_results
-.\.venv\Scripts\python.exe compare.py --out my_results
-~~~
+归纳证明时，假设处理完前 i 条，堆恰含其中最小的 min(i,k) 条。下一条若被剪枝，其完整距离至少等于部分和且严格超过 T，已有 k 条严格更近，堆仍正确。未剪枝时得到完整键，插入或替换最差项保持不变量。空堆显然成立。改变候选或坐标顺序只影响工作量。若改用论文的概率下界跳过整条向量，上述确定性证明不再适用。
 
-- **rabitq.py** 的 rotation、Index.build、Index.scan 和 rerank 依次对应随机正交旋转、聚类建码、估计距离、候选重排。top 用原始编号打破平局。
-- **benchmark.py** 在两组数据上各跑 29 种配置，包含 3 个旋转种子，另做 4,000 次固定向量对旋转实验。计时包含 Top-k。主实验每个配置连续跑完一组查询。小库计时容易受系统负载影响。
-- **compare.py** 固定分簇，在每个查询内随机排列 IVF-Flat、RaBitQ 和全库精确搜索的先后顺序。只能在同一计时方案内比较延迟。
-- **example.py** 重算第 1 页真实样本编号，覆盖 results/example.json。查询及库编号均从零开始，读取数据时去掉末列类别。
-- **report.py** 用随包 results 表格和据此写出的分析生成七页报告，依赖 Windows 等线、Consolas 和 reportlab 4.4.10。重跑前备份 Report.pdf。换数据后需同步改动正文、图例及结论。脚本不会自动撰写分析。
-- **build_demo.py** 通过 PyInstaller 6.22.3 重新生成单文件程序，覆盖同名 exe。只在需要重建时运行。如需编辑报告或重新打包，在对应环境中安装可选依赖。
+设库大小 N、维度 D、候选数 M、实际计算坐标项数 S。预处理 O(ND + D log D)。给定访问顺序，重排及最终排序耗时 O(S + M log k + k log k)，S 至多 MD。堆和坐标顺序占 O(k + D)。这里不含已有候选列表、实验用的 Python 整数副本及生成顺序的临时数组。若另行排序全部候选还需 O(M log M)。本实验 L50 复用已排序的粗排名单，all4 仅将估计最小的 10 条提前，其余保持原序。
 
-~~~powershell
-.\.venv\Scripts\python.exe -m pip install reportlab==4.4.10 pyinstaller==6.22.3
-.\.venv\Scripts\python.exe report.py
-.\.venv\Scripts\python.exe build_demo.py
-~~~
+## 对照设计
 
-## 怎样读 results
+在原项目旁保留 TopK-study 和 RaBitQ 两个同级目录。安装原项目的 NumPy 依赖后，在 TopK-study 目录执行 `python -B early_stop.py`。脚本会覆盖本目录的 summary.csv 及 queries.csv。
 
-| 文件 | 口径 |
-|---|---|
-| digits_summary.csv 与 clusters_summary.csv | 真实图像和合成向量的汇总。recall 为平均命中比例，sd 为三个旋转均值的样本标准差，ceiling 为扫描范围覆盖率。p50 和 p95 单位为毫秒 |
-| 两份对应的 queries.csv | 每行一个配置、种子和查询。hits 是命中数，covered 为扫描集合中的真近邻数，reads 为计算精确距离的原向量数，ms 是单次耗时。mae、bias、negative 针对已扫描集合，比较平方距离。不同扫描范围的 MAE 不能直接作消融对照 |
-| 两份 builds.csv | 各索引构建耗时和数组字节数。index 列未加 8192 字节共享符号表，也不含原向量或临时数组 |
-| paired_queries.csv 与 paired_summary.csv | 第 6 页额外的三方法对照，按 seed 和 qid 配对。flat 是同簇精确扫描，coded 是 4 簇重排 50 条，full 是全库搜索 |
-| rotations.csv 与 environment.json | 固定内积 0.6 的估计误差与实验环境 |
+Optdigits 训练库 3,823 条，测试集抽样种子 2026，300 个查询，32 簇，探测 4 簇，旋转种子 8、29、71。每种设置 900 次，查询在三次旋转中复用。L50 使用粗排前 50 条，all4 使用 4 簇的全部候选。两者各自独立比较。下表为 L50 的首次运行记录。
 
-P4-L50 代表探测 4 簇并重排 50 条，L0 代表纯粗排。Q4-100 代表 4 簇、4 位查询并重排 100 条。Once 和 Block 后的数字为误差系数。两者仅适用于未量化的查询。Block 每 64 个初筛幸存点更新第十名阈值。具体数值见报告，所有参数扫描均为探索性比较，未做独立调参集上的最优性验证。
+| 方法 | 候选顺序 | 坐标顺序 | 每次平均坐标项 | 节省比例 | 中位耗时 μs |
+|---|---|---|---:|---:|---:|
+| numpy_full | 索引顺序 | 完整批量求值 | 3200 | 0% | 33.15 |
+| plain | 索引顺序 | 自然顺序 | 2798 | 12.56% | 220.60 |
+| priority | 粗排优先 | 自然顺序 | 2541 | 20.59% | 199.00 |
+| variance | 索引顺序 | 方差降序 | 2380 | 25.62% | 193.30 |
+| both | 粗排优先 | 方差降序 | 1963 | 38.66% | 161.30 |
 
-## 论文、数据与贡献边界
+same_order 记录与同池全量重排的前 10 个编号及顺序完全相同的次数。recall 以全库真值为参照。fraction_saved 按累计坐标项计算。kernel_us 仅测重排，不含选簇、粗排、预先准备访问顺序和整数副本。方法在每次查询内随机排序。Python 逐维循环和 NumPy 批处理的常数成本不同，不能把坐标项降幅当作加速比或内存流量降幅。
 
-- Jianyang Gao and Cheng Long. [RaBitQ: Quantizing High-Dimensional Vectors with a Theoretical Error Bound for Approximate Nearest Neighbor Search](https://doi.org/10.1145/3654970). Proc. ACM Manag. Data 2(3), Article 167. SIGMOD 2024。随包 PDF 是[作者公开全文](https://arxiv.org/abs/2405.12497)。[CCF 数据库方向目录](https://www.ccf.org.cn/Academic_Evaluation/DM_CS/)将 SIGMOD 列为 A 类。课程关联包括随机化算法、近似计算、选择问题和复杂度分析。
-- E. Alpaydin & C. Kaynak (1998). [Optical Recognition of Handwritten Digits](https://doi.org/10.24432/C50P49). UCI Machine Learning Repository. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。data 下保留 UCI 原始训练、测试与说明文件。演示按每行前 64 个数重绘灰度图。
-- 依据论文公式独立编写 NumPy 参考实现，未复制作者仓库代码。随机旋转、比值校正、IVF、随机舍入、概率误差界及阈值筛选归原论文或既有方法。课程扩展是字节查表实现、按 64 条更新的工程变体、同簇对照与可视化诊断，不主张首创。未复现原文的 SIMD FastScan 和大规模性能。
-- 本版本由 Codex 协助生成代码、执行实验、整理图表和起草报告。没有把生成内容记作五名同学已完成的贡献。请依据课程规定独立理解、改写和复核，保留实际工作证据和必要的 AI 使用声明。分工与时间见 TEAM.md。
+## 课堂示例
+
+查询 203，种子 8，L50，both。粗排第 32 条为样本 3436，当时第十名的平方距离为 565。按方差顺序算完 19 个坐标，部分和为 524，算完第 20 个变为 588，故其余 44 个可以跳过。事后完整距离核对为 806。
+
+组员可以分别复核堆不变量、构造同距反例、比较自然顺序与方差顺序、考察不同候选预算、复测计时并解释差异。五人都应能解释为什么同池精确仍可能漏掉全库真近邻。
